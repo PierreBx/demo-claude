@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pong avec Explosions</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            background: #000;
+            font-family: Arial, sans-serif;
+        }
+        #gameContainer {
+            position: relative;
+        }
+        canvas {
+            border: 2px solid #fff;
+            display: block;
+        }
+        #score {
+            position: absolute;
+            top: 20px;
+            width: 100%;
+            text-align: center;
+            color: #fff;
+            font-size: 24px;
+            font-weight: bold;
+            pointer-events: none;
+        }
+        #controls {
+            position: absolute;
+            bottom: -60px;
+            width: 100%;
+            text-align: center;
+            color: #fff;
+            font-size: 14px;
+        }
+    </style>
+</head>
+<body>
+    <div id="gameContainer">
+        <div id="score">0 - 0</div>
+        <canvas id="explosionCanvas"></canvas>
+        <canvas id="pongCanvas"></canvas>
+        <div id="controls">
+            Joueur 1: W/S | Joueur 2: ↑/↓ | Espace: Pause
+        </div>
+    </div>
+
+    <script>
+        // Configuration
+        const CANVAS_WIDTH = 800;
+        const CANVAS_HEIGHT = 600;
+        const PADDLE_WIDTH = 15;
+        const PADDLE_HEIGHT = 100;
+        const BALL_SIZE = 12;
+        const BALL_SPEED_INCREMENT = 0.3;
+        const INITIAL_BALL_SPEED = 5;
+        const PADDLE_SPEED = 8;
+        const FPS = 120; // Plus de frames pour un mouvement plus fluide
+
+        // Canvas setup
+        const pongCanvas = document.getElementById('pongCanvas');
+        const pongCtx = pongCanvas.getContext('2d');
+        const explosionCanvas = document.getElementById('explosionCanvas');
+        const explosionCtx = explosionCanvas.getContext('2d');
+
+        pongCanvas.width = explosionCanvas.width = CANVAS_WIDTH;
+        pongCanvas.height = explosionCanvas.height = CANVAS_HEIGHT;
+
+        // Position explosion canvas behind pong canvas
+        explosionCanvas.style.position = 'absolute';
+        explosionCanvas.style.top = '0';
+        explosionCanvas.style.left = '0';
+        pongCanvas.style.position = 'absolute';
+        pongCanvas.style.top = '0';
+        pongCanvas.style.left = '0';
+
+        // Game state
+        let isPaused = false;
+        let leftPaddle = { x: 30, y: CANVAS_HEIGHT / 2 - PADDLE_HEIGHT / 2, dy: 0 };
+        let rightPaddle = { x: CANVAS_WIDTH - 30 - PADDLE_WIDTH, y: CANVAS_HEIGHT / 2 - PADDLE_HEIGHT / 2, dy: 0 };
+        let ball = resetBall();
+        let score = { left: 0, right: 0 };
+        let particles = [];
+
+        // Particle class for explosions
+        class Particle {
+            constructor(x, y, color) {
+                this.x = x;
+                this.y = y;
+                this.vx = (Math.random() - 0.5) * 8;
+                this.vy = (Math.random() - 0.5) * 8;
+                this.radius = Math.random() * 4 + 2;
+                this.life = 1.0;
+                this.color = color;
+                this.decay = Math.random() * 0.02 + 0.01;
+            }
+
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.vy += 0.2; // Gravity
+                this.life -= this.decay;
+                this.radius *= 0.96;
+            }
+
+            draw(ctx) {
+                ctx.save();
+                ctx.globalAlpha = this.life;
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+
+            isDead() {
+                return this.life <= 0 || this.radius < 0.5;
+            }
+        }
+
+        function createExplosion(x, y, color) {
+            const particleCount = 30;
+            for (let i = 0; i < particleCount; i++) {
+                particles.push(new Particle(x, y, color));
+            }
+        }
+
+        function resetBall() {
+            const angle = (Math.random() - 0.5) * Math.PI / 3;
+            const direction = Math.random() < 0.5 ? 1 : -1;
+            return {
+                x: CANVAS_WIDTH / 2,
+                y: CANVAS_HEIGHT / 2,
+                dx: Math.cos(angle) * INITIAL_BALL_SPEED * direction,
+                dy: Math.sin(angle) * INITIAL_BALL_SPEED,
+                speed: INITIAL_BALL_SPEED
+            };
+        }
+
+        // Keyboard input
+        const keys = {};
+        window.addEventListener('keydown', (e) => {
+            keys[e.key] = true;
+            if (e.key === ' ') {
+                e.preventDefault();
+                isPaused = !isPaused;
+            }
+        });
+        window.addEventListener('keyup', (e) => keys[e.key] = false);
+
+        function updatePaddles() {
+            // Left paddle (W/S)
+            if (keys['w'] || keys['W']) leftPaddle.dy = -PADDLE_SPEED;
+            else if (keys['s'] || keys['S']) leftPaddle.dy = PADDLE_SPEED;
+            else leftPaddle.dy = 0;
+
+            // Right paddle (Arrow keys)
+            if (keys['ArrowUp']) rightPaddle.dy = -PADDLE_SPEED;
+            else if (keys['ArrowDown']) rightPaddle.dy = PADDLE_SPEED;
+            else rightPaddle.dy = 0;
+
+            // Update positions
+            leftPaddle.y += leftPaddle.dy;
+            rightPaddle.y += rightPaddle.dy;
+
+            // Boundaries
+            leftPaddle.y = Math.max(0, Math.min(CANVAS_HEIGHT - PADDLE_HEIGHT, leftPaddle.y));
+            rightPaddle.y = Math.max(0, Math.min(CANVAS_HEIGHT - PADDLE_HEIGHT, rightPaddle.y));
+        }
+
+        function updateBall() {
+            ball.x += ball.dx;
+            ball.y += ball.dy;
+
+            // Top and bottom collision
+            if (ball.y - BALL_SIZE / 2 <= 0 || ball.y + BALL_SIZE / 2 >= CANVAS_HEIGHT) {
+                ball.dy = -ball.dy;
+                ball.y = Math.max(BALL_SIZE / 2, Math.min(CANVAS_HEIGHT - BALL_SIZE / 2, ball.y));
+            }
+
+            // Left paddle collision
+            if (ball.dx < 0 &&
+                ball.x - BALL_SIZE / 2 <= leftPaddle.x + PADDLE_WIDTH &&
+                ball.x + BALL_SIZE / 2 >= leftPaddle.x &&
+                ball.y >= leftPaddle.y &&
+                ball.y <= leftPaddle.y + PADDLE_HEIGHT) {
+
+                ball.dx = Math.abs(ball.dx);
+                const hitPos = (ball.y - leftPaddle.y - PADDLE_HEIGHT / 2) / (PADDLE_HEIGHT / 2);
+                ball.dy = hitPos * ball.speed * 0.8;
+                ball.speed += BALL_SPEED_INCREMENT;
+                ball.dx = ball.speed * Math.cos(Math.atan2(ball.dy, ball.dx));
+
+                // Explosion!
+                createExplosion(leftPaddle.x + PADDLE_WIDTH, ball.y, '#FF6B6B');
+            }
+
+            // Right paddle collision
+            if (ball.dx > 0 &&
+                ball.x + BALL_SIZE / 2 >= rightPaddle.x &&
+                ball.x - BALL_SIZE / 2 <= rightPaddle.x + PADDLE_WIDTH &&
+                ball.y >= rightPaddle.y &&
+                ball.y <= rightPaddle.y + PADDLE_HEIGHT) {
+
+                ball.dx = -Math.abs(ball.dx);
+                const hitPos = (ball.y - rightPaddle.y - PADDLE_HEIGHT / 2) / (PADDLE_HEIGHT / 2);
+                ball.dy = hitPos * ball.speed * 0.8;
+                ball.speed += BALL_SPEED_INCREMENT;
+                ball.dx = -ball.speed * Math.cos(Math.atan2(ball.dy, ball.dx));
+
+                // Explosion!
+                createExplosion(rightPaddle.x, ball.y, '#4ECDC4');
+            }
+
+            // Score
+            if (ball.x < 0) {
+                score.right++;
+                updateScore();
+                ball = resetBall();
+            } else if (ball.x > CANVAS_WIDTH) {
+                score.left++;
+                updateScore();
+                ball = resetBall();
+            }
+        }
+
+        function updateParticles() {
+            for (let i = particles.length - 1; i >= 0; i--) {
+                particles[i].update();
+                if (particles[i].isDead()) {
+                    particles.splice(i, 1);
+                }
+            }
+        }
+
+        function updateScore() {
+            document.getElementById('score').textContent = `${score.left} - ${score.right}`;
+        }
+
+        function draw() {
+            // Clear canvases
+            pongCtx.fillStyle = '#000';
+            pongCtx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+            explosionCtx.fillStyle = 'rgba(0, 0, 0, 0.1)';
+            explosionCtx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+            // Draw center line
+            pongCtx.strokeStyle = '#444';
+            pongCtx.setLineDash([10, 10]);
+            pongCtx.beginPath();
+            pongCtx.moveTo(CANVAS_WIDTH / 2, 0);
+            pongCtx.lineTo(CANVAS_WIDTH / 2, CANVAS_HEIGHT);
+            pongCtx.stroke();
+            pongCtx.setLineDash([]);
+
+            // Draw particles (explosions) on explosion canvas
+            particles.forEach(p => p.draw(explosionCtx));
+
+            // Draw paddles
+            pongCtx.fillStyle = '#fff';
+            pongCtx.fillRect(leftPaddle.x, leftPaddle.y, PADDLE_WIDTH, PADDLE_HEIGHT);
+            pongCtx.fillRect(rightPaddle.x, rightPaddle.y, PADDLE_WIDTH, PADDLE_HEIGHT);
+
+            // Draw ball
+            pongCtx.fillStyle = '#fff';
+            pongCtx.beginPath();
+            pongCtx.arc(ball.x, ball.y, BALL_SIZE / 2, 0, Math.PI * 2);
+            pongCtx.fill();
+
+            // Draw pause text
+            if (isPaused) {
+                pongCtx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+                pongCtx.font = '48px Arial';
+                pongCtx.textAlign = 'center';
+                pongCtx.fillText('PAUSE', CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2);
+            }
+        }
+
+        function gameLoop() {
+            if (!isPaused) {
+                updatePaddles();
+                updateBall();
+                updateParticles();
+            } else {
+                updateParticles(); // Continue animating particles even when paused
+            }
+            draw();
+        }
+
+        // Start game loop at higher FPS for smoother motion
+        setInterval(gameLoop, 1000 / FPS);
+    </script>
+</body>
+</html>
